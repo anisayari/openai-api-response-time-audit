@@ -16,13 +16,26 @@ The default offline output directory is `reports/`. Use `--results DIR` to read 
 
 - `summary.csv` contains the count, mean, median, 95th percentile and missing slots for each model and prompt length. Each successful request contributes once.
 - `plot-YYYYMMDDHH.jpg` shows the latest hour. Each dot represents an iteration. A dash means no valid result.
-- `line_chart.jpg` shows the hourly mean of all short-prompt iterations for each model.
+- `line_chart.jpg` shows the hourly mean of all short-prompt iterations for each model. Missing hours break the line so the chart does not imply continuous measurements.
 
 The [archived summary](results/summary.csv) covers 411 hourly CSVs with 9,705 measured durations and 198 blank cells. Blank cells are excluded from averages. A model omitted entirely from an export has no recorded slots for that hour. The two CSV header rows describe prompt length and iteration. Both single and repeated iterations are supported.
 
 ## Historical collector
 
 Running `python main.py` without `--offline` invokes the original Chat Completions benchmark and **can incur API costs**. It uses `OPENAI_API_KEY` from the environment, eight historical model IDs and three prompts per iteration. This collector targets the legacy Python SDK interface. Some historical snapshots have been retired. Check SDK and model availability before running it. No model is substituted automatically. Timings cover full responses up to 150 tokens. The audit does not measure time to first token or throughput. An all-failed collection stops before replacing the hourly export.
+
+A second run in the same UTC hour reuses its existing CSV and makes no new
+requests. The collector reserves the hour with a hidden
+`.dataframe-YYYYMMDDHH.csv.pending` file before contacting the API. Concurrent
+processes sharing the same results directory cannot both collect that hour.
+Separate checkouts do not share this protection. If the process is killed,
+confirm that no collector is running and inspect the pending file before moving
+it outside the results directory. A retry can incur new charges.
+
+The charts and summary are prepared in a temporary directory. If rendering or
+CSV generation fails, the previous report stays in place. Each completed file
+is then replaced individually. Use `--offline` to rebuild from the hourly CSVs
+without repeating requests.
 
 ## Latest archived plots
 

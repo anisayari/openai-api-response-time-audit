@@ -1,3 +1,5 @@
 /reports/
 __pycache__/
 *.py[cod]
+.dataframe-*.csv.pending
+.audit-*/

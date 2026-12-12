@@ -93,6 +93,34 @@ def main():
     ).reset_index()
 
 
+def collect_hour(directory, stamp):
+    """Reserve one UTC hour before any potentially billable calls."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"dataframe-{stamp}.csv"
+    pending = directory / f".{target.name}.pending"
+    if target.exists():
+        return False
+
+    # Exclusive creation works across local processes. The pending file is
+    # outside the history glob and is never read as a completed measurement.
+    try:
+        stream = pending.open("x", encoding="utf-8", newline="")
+    except FileExistsError:
+        raise ValueError(f"{stamp}: collection already in progress. Check {pending.name} before retrying.") from None
+    try:
+        with stream:
+            if target.exists():
+                return False
+            main().to_csv(stream)
+        if target.exists():
+            raise ValueError(f"{stamp}: another export appeared during collection. Keeping that file.")
+        pending.replace(target)
+        return True
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 def run(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -106,17 +134,17 @@ def run(argv=None):
     parser.add_argument("--output", type=Path, help="directory for generated reports")
     args = parser.parse_args(argv)
     try:
+        destination = args.output or (Path("reports") if args.offline else args.results)
         if not args.offline:
             if not os.environ.get("OPENAI_API_KEY"):
                 parser.error(
                     "Use --offline for local analysis or configure OPENAI_API_KEY"
                 )
             stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H")
-            frame = main()
-            args.results.mkdir(parents=True, exist_ok=True)
-            frame.to_csv(args.results / f"dataframe-{stamp}.csv")
+            destination.mkdir(parents=True, exist_ok=True)
+            if not collect_hour(args.results, stamp):
+                print(f"{stamp}: reusing the existing hourly export without API requests.")
         history = compile_dataframes(args.results)
-        destination = args.output or (Path("reports") if args.offline else args.results)
         summary = render(history, destination)
         print(
             f"{history['Datetime'].nunique()} hourly exports, "

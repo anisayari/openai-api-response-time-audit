@@ -5,7 +5,7 @@ from datetime import datetime
 import math
 from pathlib import Path
 import re
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from matplotlib.figure import Figure
 import pandas as pd
@@ -53,9 +53,9 @@ def read_run(path):
             if not row:
                 continue
             prefix = f"{path.name}:{reader.line_num}"
-            if len(row) != len(header) or not row[1].strip() or row[1] in models:
+            if len(row) != len(header) or not row[1].strip() or row[1].strip() in models:
                 raise ValueError(f"{prefix}: invalid or duplicate model row")
-            model = row[1]
+            model = row[1].strip()
             models.add(model)
             for (prompt, index), raw in zip(slots, row[2:]):
                 duration = math.nan
@@ -131,13 +131,22 @@ def plot_chart(run, path):
     save_figure(figure, Path(path))
 
 
-def plot_line_chart(history, path):
+def hourly_short_means(history):
     hourly = (
         history[history["Prompt Type"] == "short"]
         .groupby(["Datetime", "Model"])["Duration"]
         .mean()
         .unstack()
     )
+    # Break the chart at absent hours without allocating every hour in a
+    # potentially very sparse archive. A single NaN breaks each missing span.
+    step = pd.Timedelta(hours=1)
+    gaps = [left + step for left, right in zip(hourly.index, hourly.index[1:]) if right - left > step]
+    return hourly.reindex(hourly.index.union(gaps).sort_values()) if gaps else hourly
+
+
+def plot_line_chart(history, path):
+    hourly = hourly_short_means(history)
     figure = Figure(figsize=(14, 8))
     axis = figure.subplots()
     if hourly.empty or not hourly.notna().any().any():
@@ -167,8 +176,20 @@ def render(history, directory):
     directory.mkdir(parents=True, exist_ok=True)
     latest = history["Datetime"].max()
     stamp = latest.strftime("%Y%m%d%H")
-    plot_chart(history[history["Datetime"] == latest], directory / f"plot-{stamp}.jpg")
-    plot_line_chart(history, directory / "line_chart.jpg")
     summary = summarize(history)
-    summary.to_csv(directory / "summary.csv", index=False, float_format="%.6f")
+    # Complete the full render first so a plot or CSV error leaves the last
+    # usable report in place. Publish each file with a same-directory rename.
+    with TemporaryDirectory(dir=directory, prefix=".audit-") as work:
+        staging = Path(work)
+        hourly = staging / f"plot-{stamp}.jpg"
+        line = staging / "line_chart.jpg"
+        csv_file = staging / "summary.csv"
+        plot_chart(history[history["Datetime"] == latest], hourly)
+        plot_line_chart(history, line)
+        summary.to_csv(csv_file, index=False, float_format="%.6f")
+        for file in (hourly, line, csv_file):
+            if (directory / file.name).is_dir():
+                raise IsADirectoryError(f"Expected a report file at {directory / file.name}")
+        for file in (hourly, line, csv_file):
+            file.replace(directory / file.name)
     return summary
