@@ -20,6 +20,13 @@ def hourly_files(directory):
     return files
 
 
+def _rows(reader, path):
+    try:
+        yield from reader
+    except csv.Error as exc:
+        raise ValueError(f"{path.name}:{reader.line_num}: malformed CSV") from exc
+
+
 def read_run(path):
     """Expand both one- and multi-iteration CSVs into one row per reported slot."""
     path = Path(path)
@@ -33,8 +40,9 @@ def read_run(path):
 
     records = []
     with path.open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.reader(stream)
-        header, iterations = next(reader, []), next(reader, [])
+        reader = csv.reader(stream, strict=True)
+        rows = _rows(reader, path)
+        header, iterations = next(rows, []), next(rows, [])
         if (
             header[:2] != ["Prompt Type", "Model"]
             or iterations[:2] != ["Iteration", ""]
@@ -49,7 +57,7 @@ def read_run(path):
         ):
             raise ValueError(f"{path.name}: invalid or repeated prompt/iteration")
         models = set()
-        for row in reader:
+        for row in rows:
             if not row:
                 continue
             prefix = f"{path.name}:{reader.line_num}"
@@ -82,8 +90,11 @@ def compile_dataframes(directory):
     )
 
 
-def summarize(history):
-    durations = history.groupby(["Model", "Prompt Type"])["Duration"]
+def summarize(history, *, hourly=False):
+    keys = ["Model", "Prompt Type"]
+    if hourly:
+        keys.insert(0, "Datetime")
+    durations = history.groupby(keys)["Duration"]
     stats = durations.agg(
         slots="size", measured="count", mean_s="mean", median_s="median"
     )
@@ -137,6 +148,7 @@ def hourly_short_means(history):
         .groupby(["Datetime", "Model"])["Duration"]
         .mean()
         .unstack()
+        .reindex(history["Datetime"].drop_duplicates().sort_values())
     )
     # Break the chart at absent hours without allocating every hour in a
     # potentially very sparse archive. A single NaN breaks each missing span.
@@ -162,6 +174,8 @@ def plot_line_chart(history, path):
             values = hourly[model]
             if values.notna().any():
                 axis.plot(hourly.index, values, label=model, marker=".", linewidth=1)
+        if hourly.index[0] != hourly.index[-1]:
+            axis.set_xlim(hourly.index[0], hourly.index[-1])
         axis.legend()
         figure.autofmt_xdate()
     axis.set_title("Mean short-prompt response time by model")
@@ -184,12 +198,17 @@ def render(history, directory):
         hourly = staging / f"plot-{stamp}.jpg"
         line = staging / "line_chart.jpg"
         csv_file = staging / "summary.csv"
+        breakdown = staging / "hourly.csv"
         plot_chart(history[history["Datetime"] == latest], hourly)
         plot_line_chart(history, line)
         summary.to_csv(csv_file, index=False, float_format="%.6f")
-        for file in (hourly, line, csv_file):
+        summarize(history, hourly=True).to_csv(
+            breakdown, index=False, date_format="%Y-%m-%dT%H:%M:%SZ", float_format="%.6f"
+        )
+        outputs = (hourly, line, csv_file, breakdown)
+        for file in outputs:
             if (directory / file.name).is_dir():
                 raise IsADirectoryError(f"Expected a report file at {directory / file.name}")
-        for file in (hourly, line, csv_file):
+        for file in outputs:
             file.replace(directory / file.name)
     return summary

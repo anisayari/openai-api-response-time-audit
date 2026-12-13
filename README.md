@@ -15,6 +15,7 @@ python -m unittest -v
 The default offline output directory is `reports/`. Use `--results DIR` to read another archive and `--output DIR` to choose another report directory.
 
 - `summary.csv` contains the count, mean, median, 95th percentile and missing slots for each model and prompt length. Each successful request contributes once.
+- `hourly.csv` breaks down the same statistics by UTC hour, model and prompt length. A row with zero measurements has blank latency statistics. An absent row means no slots were recorded for that combination. Use `summary.csv` for overall percentiles since hourly percentiles cannot be averaged.
 - `plot-YYYYMMDDHH.jpg` shows the latest hour. Each dot represents an iteration. A dash means no valid result.
 - `line_chart.jpg` shows the hourly mean of all short-prompt iterations for each model. Missing hours break the line so the chart does not imply continuous measurements.
 
@@ -32,7 +33,7 @@ Separate checkouts do not share this protection. If the process is killed,
 confirm that no collector is running and inspect the pending file before moving
 it outside the results directory. A retry can incur new charges.
 
-The charts and summary are prepared in a temporary directory. If rendering or
+The charts and both CSV reports are prepared in a temporary directory. If rendering or
 CSV generation fails, the previous report stays in place. Each completed file
 is then replaced individually. Use `--offline` to rebuild from the hourly CSVs
 without repeating requests.
